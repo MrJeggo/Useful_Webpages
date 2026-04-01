@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TCP/IP Network Visualizer - Full Journeys</title>
+    <style>
+        :root {
+            --bg-base: #202124;
+            --bg-surface: #303134;
+            --text-primary: #e8eaed;
+            --text-secondary: #bdc1c6;
+            --accent-blue: #8ab4f8;
+            --accent-green: #81c995;
+            --accent-red: #f28b82;
+            --accent-orange: #f6aa06;
+            --accent-purple: #c58af9;
+            --border-color: #5f6368;
+        }
+
+        * { box-sizing: border-box; font-family: 'Segoe UI', Tahoma, sans-serif; }
+
+        body {
+            margin: 0; padding: 0; background-color: var(--bg-base); color: var(--text-primary);
+            display: flex; flex-direction: column; height: 100vh; overflow: hidden;
+        }
+
+        header {
+            background-color: var(--bg-surface); padding: 15px 20px;
+            display: flex; gap: 15px; align-items: center; border-bottom: 1px solid var(--border-color); z-index: 30;
+        }
+
+        select, button {
+            background-color: var(--bg-base); color: var(--accent-blue);
+            border: 1px solid var(--border-color); padding: 8px 16px; border-radius: 4px;
+            cursor: pointer; font-size: 14px; font-weight: bold;
+        }
+        select:hover, button:hover { background-color: rgba(138, 180, 248, 0.08); }
+        button:disabled { color: var(--border-color); cursor: not-allowed; }
+        .spacer { flex-grow: 1; }
+
+        #animation-area { flex-grow: 1; position: relative; }
+
+        #svg-canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; }
+        line { stroke: var(--border-color); stroke-width: 2; }
+
+        .node {
+            position: absolute; width: 110px; height: 80px;
+            background-color: var(--bg-surface); border: 2px solid var(--border-color);
+            border-radius: 8px; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; transform: translate(-50%, -50%);
+            z-index: 2; text-align: center; transition: all 0.2s;
+        }
+        
+        .node.router { 
+            border-radius: 50%; border-color: var(--accent-blue); width: 90px; height: 90px; cursor: pointer;
+        }
+        .node.router:hover {
+            transform: translate(-50%, -50%) scale(1.1); box-shadow: 0 0 15px var(--accent-blue);
+        }
+        .node.router::after {
+            content: "👆 Click Table"; position: absolute; bottom: -20px; font-size: 10px; color: var(--accent-orange); opacity: 0; transition: opacity 0.2s;
+        }
+        .node.router:hover::after { opacity: 1; }
+        
+        .node.server { border-color: var(--accent-green); }
+        .node span { font-size: 11px; margin-top: 4px; color: var(--text-secondary); line-height: 1.2; }
+
+        #packet {
+            position: absolute; min-width: 28px; height: 28px; padding: 0 8px; white-space: nowrap;
+            background-color: var(--accent-blue); border-radius: 14px; transform: translate(-50%, -50%);
+            z-index: 10; transition: top 1s ease-in-out, left 1s ease-in-out, background-color 0.5s, width 0.3s;
+            display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: bold; color: var(--bg-base);
+        }
+
+        #dialog-box {
+            position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%);
+            width: 700px; max-width: 90%; background-color: var(--bg-surface); border: 1px solid var(--border-color);
+            border-radius: 8px; padding: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.5); z-index: 20; transition: opacity 0.3s;
+        }
+        #dialog-box.hidden { opacity: 0; pointer-events: none; }
+        #dialog-header { display: flex; justify-content: space-between; margin-bottom: 10px; }
+        #layer-badge { background-color: var(--accent-blue); color: var(--bg-base); padding: 3px 10px; border-radius: 12px; font-size: 12px; font-weight: bold; }
+        #dialog-text { font-size: 15px; line-height: 1.5; }
+
+        /* Modal for Routing Tables */
+        #table-modal {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background-color: rgba(0,0,0,0.7); z-index: 50; display: none;
+            align-items: center; justify-content: center;
+        }
+        .modal-content {
+            background-color: var(--bg-surface); padding: 20px; border-radius: 8px; border: 1px solid var(--accent-blue);
+            width: 500px; box-shadow: 0 10px 30px rgba(0,0,0,0.8);
+        }
+        .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; border-bottom: 1px solid var(--border-color); padding-bottom: 10px; }
+        .modal-header h2 { margin: 0; color: var(--accent-blue); font-size: 18px; }
+        .close-btn { background: none; border: none; color: var(--text-secondary); font-size: 20px; cursor: pointer; padding: 0; }
+        .close-btn:hover { color: var(--accent-red); }
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 14px; }
+        th, td { border: 1px solid var(--border-color); padding: 8px; text-align: left; }
+        th { background-color: var(--bg-base); color: var(--accent-orange); }
+        tr:nth-child(even) { background-color: rgba(255,255,255,0.02); }
+    </style>
+</head>
+<body>
+
+    <header>
+        <select id="scenario-select" onchange="loadScenario()">
+            <option value="mac">L2: MAC Addressing (Local)</option>
+            <option value="subnet">L3: Subnetting Blocks (Round Trip)</option>
+            <option value="nat">L3: NAT Translation (Round Trip)</option>
+        </select>
+        <div class="spacer"></div>
+        <button id="btn-prev" onclick="prevStep()">&#9664; Prev</button>
+        <span id="step-counter" style="min-width: 60px; text-align: center;">1 / 1</span>
+        <button id="btn-next" onclick="nextStep()">Next &#9654;</button>
+        <div class="spacer"></div>
+        <button onclick="toggleDialog()">Toggle Info Box</button>
+    </header>
+
+    <div id="animation-area">
+        <svg id="svg-canvas">
+            <line x1="10%" y1="25%" x2="25%" y2="50%" /> <line x1="10%" y1="75%" x2="25%" y2="50%" /> <line x1="25%" y1="50%" x2="40%" y2="50%" /> <line x1="40%" y1="50%" x2="55%" y2="25%" /> <line x1="40%" y1="50%" x2="55%" y2="75%" /> <line x1="55%" y1="25%" x2="55%" y2="75%" /> <line x1="55%" y1="25%" x2="75%" y2="50%" /> <line x1="55%" y1="75%" x2="75%" y2="50%" /> <line x1="75%" y1="50%" x2="90%" y2="50%" /> </svg>
+
+        <div class="node" id="node-pc1" style="left: 10%; top: 25%;">💻<span>PC 1<br>192.168.1.10/24</span></div>
+        <div class="node" id="node-pc2" style="left: 10%; top: 75%;">💻<span>PC 2<br>192.168.2.10/24</span></div>
+        <div class="node" id="node-sw1" style="left: 25%; top: 50%;">🔀<span>Local Switch<br>VLANs 1 & 2</span></div>
+        
+        <div class="node router" id="node-r1" style="left: 40%; top: 50%;" onclick="openTable('R1')">🌐<span>R1 Gateway<br>NAT Edge</span></div>
+        <div class="node router" id="node-r2" style="left: 55%; top: 25%;" onclick="openTable('R2')">🌐<span>R2 Core<br>Path A</span></div>
+        <div class="node router" id="node-r3" style="left: 55%; top: 75%;" onclick="openTable('R3')">🌐<span>R3 Core<br>Path B</span></div>
+        <div class="node router" id="node-r4" style="left: 75%; top: 50%;" onclick="openTable('R4')">🌐<span>R4 Exit<br>BGP Peer</span></div>
+        
+        <div class="node server" id="node-web" style="left: 90%; top: 50%;">🖥️<span>Web Server<br>8.8.8.8</span></div>
+
+        <div id="packet">L2</div>
+    </div>
+
+    <div id="dialog-box">
+        <div id="dialog-header">
+            <span id="layer-badge">Layer</span>
+            <span id="step-title" style="color: var(--accent-orange); font-weight: bold;">Step Name</span>
+        </div>
+        <div id="dialog-text">Description goes here...</div>
+    </div>
+
+    <div id="table-modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 id="modal-title">Router Table</h2>
+                <button class="close-btn" onclick="closeTable()">✖</button>
+            </div>
+            <div id="modal-body"></div>
+        </div>
+    </div>
+
+    <script>
+        const coords = {
+            'pc1': { left: '10%', top: '25%' },
+            'pc2': { left: '10%', top: '75%' },
+            'sw1': { left: '25%', top: '50%' },
+            'r1':  { left: '40%', top: '50%' },
+            'r2':  { left: '55%', top: '25%' },
+            'r3':  { left: '55%', top: '75%' },
+            'r4':  { left: '75%', top: '50%' },
+            'web': { left: '90%', top: '50%' }
+        };
+
+        const routingTables = {
+            'R1': `
+                <table>
+                    <tr><th>Destination Network</th><th>Next Hop</th><th>Interface</th></tr>
+                    <tr><td>192.168.1.0/24</td><td>Local Attached</td><td>Gig0/0.1 (VLAN 1)</td></tr>
+                    <tr><td>192.168.2.0/24</td><td>Local Attached</td><td>Gig0/0.2 (VLAN 2)</td></tr>
+                    <tr><td>0.0.0.0/0 (Default)</td><td>R2 (Cost 10)</td><td>Serial0/1 (WAN)</td></tr>
+                </table>
+            `,
+            'R2': `<table><tr><th>Destination Network</th><th>Next Hop</th><th>Interface</th></tr><tr><td>8.0.0.0/8 (Google)</td><td>R4</td><td>Gig0/1</td></tr><tr><td>203.0.113.0/24 (R1 Public)</td><td>R1</td><td>Serial0/0</td></tr></table>`,
+            'R3': `<table><tr><th>Destination Network</th><th>Next Hop</th><th>Interface</th></tr><tr><td>8.0.0.0/8 (Google)</td><td>R4</td><td>Gig0/1</td></tr><tr><td>203.0.113.0/24 (R1 Public)</td><td>R1</td><td>Serial0/1</td></tr></table>`,
+            'R4': `<table><tr><th>Destination Network</th><th>Next Hop</th><th>Interface</th></tr><tr><td>8.8.8.0/24</td><td>Local Attached</td><td>Gig0/0</td></tr><tr><td>203.0.113.0/24 (R1 Public)</td><td>R3 (Cost 5)</td><td>Serial0/2</td></tr></table>`
+        };
+
+        const scenarios = {
+            mac: [
+                { pos: 'pc1', label: 'L2 Frame', badge: 'Data Link', title: 'Local Broadcast/Targeting', text: 'PC 1 wants to send a file to PC 2. (Assuming they are temporarily put on the same subnet for this L2 test). PC 1 encapsulates the data in a frame with PC 2\'s MAC address.', color: 'var(--accent-blue)' },
+                { pos: 'sw1', label: 'L2 Frame', badge: 'Data Link', title: 'Switching (MAC Table)', text: 'The Switch reads the Layer 2 header. It checks its MAC Address Table, finds PC 2 is on Port 2, and forwards the frame.', color: 'var(--accent-blue)' },
+                { pos: 'pc2', label: 'Arrived', badge: 'Data Link', title: 'Delivery', text: 'PC 2 receives the frame and processes the data locally.', color: 'var(--accent-blue)' }
+            ],
+            subnet: [
+                { pos: 'pc1', label: 'L3: to .2.10', badge: 'Network', title: 'Subnet Math (ANDing)', text: 'PC 1 (192.168.1.10) tries to ping PC 2 (192.168.2.10). Because the subnet blocks are different, PC 1 must send it to the router.', color: 'var(--accent-orange)' },
+                { pos: 'sw1', label: 'L2: to Gateway', badge: 'Data Link', title: 'Forwarding to Gateway', text: 'PC 1 addresses the Layer 2 Frame to the Router\'s MAC address, even though the final IP is PC 2.', color: 'var(--accent-blue)' },
+                { pos: 'r1', label: 'L3: Routing', badge: 'Network', title: 'Gateway Received', text: 'The Router receives the packet, strips the MAC header, and checks its routing table. It sees PC 2\'s subnet is connected locally.', color: 'var(--accent-orange)' },
+                // NEW STEPS ADDED HERE:
+                { pos: 'sw1', label: 'L2: to PC2', badge: 'Data Link', title: 'Router on a Stick', text: 'The router re-encapsulates the packet with a new MAC header destined for PC 2, and routes it right back down the trunk line to the switch.', color: 'var(--accent-blue)' },
+                { pos: 'pc2', label: 'Arrived', badge: 'Network', title: 'Delivered', text: 'PC 2 receives the packet. Without the router acting as a bridge between the two subnet blocks, they could never communicate!', color: 'var(--accent-green)' }
+            ],
+            nat: [
+                { pos: 'pc1', label: 'Priv: .1.10', badge: 'Network', title: 'Internal IP', text: 'Inside the LAN, the packet travels with a private, non-routable IP address.', color: 'var(--accent-orange)' },
+                { pos: 'r1', label: 'Pub: 203.x.x.x', badge: 'NAT Boundary', title: 'Translation Occurs', text: 'R1 acts as the boundary. It strips the private IP and replaces it with its public WAN IP, tracking the session in memory.', color: 'var(--accent-red)' },
+                { pos: 'r2', label: 'Pub: 203.x.x.x', badge: 'Internet', title: 'Public Routing', text: 'To the rest of the internet mesh, the original PC does not exist. They only see and route traffic back to R1.', color: 'var(--accent-purple)' },
+                // NEW STEPS ADDED HERE:
+                { pos: 'r4', label: 'Pub: 203.x.x.x', badge: 'Internet Edge', title: 'Forwarding to Server', text: 'The packet traverses the mesh and reaches the exit router for the datacenter.', color: 'var(--accent-purple)' },
+                { pos: 'web', label: 'Data Arrived', badge: 'Application', title: 'Server Processing', text: 'The server receives the data and prepares an HTTP response destined for R1\'s Public IP.', color: 'var(--accent-green)' },
+                { pos: 'r4', label: 'Dest: 203.x.x.x', badge: 'Return Path', title: 'Server Replies', text: 'The server sends the reply back into the internet core.', color: 'var(--accent-red)' },
+                { pos: 'r3', label: 'Dest: 203.x.x.x', badge: 'Internet', title: 'Return Mesh Routing', text: 'The reply routes through the mesh network back toward R1\'s public IP.', color: 'var(--accent-purple)' },
+                { pos: 'r1', label: 'Dest: 203.x.x.x', badge: 'NAT Boundary', title: 'Inbound NAT Translation', text: 'R1 receives the packet. It checks its NAT addressing table, matches the session, and translates the destination IP back to the local address (192.168.1.10).', color: 'var(--accent-orange)' },
+                { pos: 'sw1', label: 'Dest: .1.10', badge: 'Data Link', title: 'Local Forwarding', text: 'The un-NAT\'d packet is sent down to the local switch.', color: 'var(--accent-blue)' },
+                { pos: 'pc1', label: 'Reply Arrived', badge: 'Application', title: 'Complete', text: 'PC 1 receives the response safely.', color: 'var(--accent-green)' }
+            ]
+        };
+
+        let currentScenarioKey = 'mac';
+        let currentStep = 0;
+        let isDialogOpen = true;
+
+        const packetEl = document.getElementById('packet');
+        const dialogBox = document.getElementById('dialog-box');
+        const layerBadge = document.getElementById('layer-badge');
+        const stepTitle = document.getElementById('step-title');
+        const dialogText = document.getElementById('dialog-text');
+        const counterEl = document.getElementById('step-counter');
+        const btnPrev = document.getElementById('btn-prev');
+        const btnNext = document.getElementById('btn-next');
+        const modal = document.getElementById('table-modal');
+
+        function openTable(routerId) {
+            document.getElementById('modal-title').innerText = routerId + " Routing Table";
+            document.getElementById('modal-body').innerHTML = routingTables[routerId];
+            modal.style.display = 'flex';
+        }
+        function closeTable() { modal.style.display = 'none'; }
+        window.onclick = function(event) { if (event.target == modal) { closeTable(); } }
+
+        function loadScenario() {
+            currentScenarioKey = document.getElementById('scenario-select').value;
+            currentStep = 0;
+            renderStep();
+        }
+
+        function renderStep() {
+            const steps = scenarios[currentScenarioKey];
+            const stepData = steps[currentStep];
+
+            const targetPos = coords[stepData.pos];
+            packetEl.style.left = targetPos.left;
+            packetEl.style.top = targetPos.top;
+            packetEl.style.backgroundColor = stepData.color;
+            packetEl.innerText = stepData.label;
+
+            layerBadge.innerText = stepData.badge;
+            layerBadge.style.backgroundColor = stepData.color;
+            stepTitle.innerText = stepData.title;
+            stepTitle.style.color = stepData.color;
+            dialogText.innerText = stepData.text;
+
+            counterEl.innerText = `${currentStep + 1} / ${steps.length}`;
+            btnPrev.disabled = (currentStep === 0);
+            btnNext.disabled = (currentStep === steps.length - 1);
+        }
+
+        function nextStep() {
+            if (currentStep < scenarios[currentScenarioKey].length - 1) { currentStep++; renderStep(); }
+        }
+
+        function prevStep() {
+            if (currentStep > 0) { currentStep--; renderStep(); }
+        }
+
+        function toggleDialog() {
+            isDialogOpen = !isDialogOpen;
+            if (isDialogOpen) dialogBox.classList.remove('hidden');
+            else dialogBox.classList.add('hidden');
+        }
+
+        window.onload = () => loadScenario();
+    </script>
+</body>
+</html>
